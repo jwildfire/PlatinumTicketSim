@@ -6,7 +6,6 @@
 // has a ~1 in 200,000 chance of being the winning one.
 const BOX_PRICE = 29.95;
 const BOXES_PER_MONTH = 200_000;
-const WIN_PROB = 1 / BOXES_PER_MONTH;
 
 // Non-winning "consolation" reveals that appear when you open a box.
 const FILLERS = [
@@ -23,10 +22,21 @@ const FILLERS = [
 ];
 
 // --- State -----------------------------------------------------------------
+// Every month CrunchLabs hides exactly one Platinum Ticket in a single random
+// box out of the ~200,000 shipped that month. We model this as a "pool":
+// pick a target position in [1, BOXES_PER_MONTH], then as the player opens
+// boxes we count how many they've opened from the current pool. They win on
+// the box whose position matches the target. If they exhaust the pool (which
+// can only happen by finding it, since the target is always inside), a new
+// month starts with a fresh randomly placed ticket.
+const newPoolTarget = () => 1 + Math.floor(Math.random() * BOXES_PER_MONTH);
+
 const state = {
   count: 0,
   tickets: 0,
   firstTicketAt: null, // box number of first ticket
+  poolTarget: newPoolTarget(),
+  poolOpened: 0, // boxes opened so far in the current monthly pool
 };
 
 // --- DOM -------------------------------------------------------------------
@@ -49,9 +59,10 @@ $("per-box-odds").textContent = `1 in ${BOXES_PER_MONTH.toLocaleString()}`;
 const fmtMoney = (n) =>
   n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
-// Probability of at least one win in n tries with independent probability p.
-// Computed with log1p for numerical stability when n is large.
-const cumulativeChance = (n, p) => 1 - Math.exp(n * Math.log1p(-p));
+// With one ticket guaranteed among BOXES_PER_MONTH boxes, opening n of them
+// gives a cumulative chance of n / BOXES_PER_MONTH, capped at 1 once you've
+// covered a full pool.
+const cumulativeChance = (n) => Math.min(1, n / BOXES_PER_MONTH);
 
 const fmtPercent = (p) => {
   if (p <= 0) return "0%";
@@ -65,7 +76,7 @@ function updateStats() {
   countEl.textContent = state.count.toLocaleString();
   costEl.textContent = fmtMoney(state.count * BOX_PRICE);
   ticketsEl.textContent = state.tickets.toLocaleString();
-  chanceEl.textContent = fmtPercent(cumulativeChance(state.count, WIN_PROB));
+  chanceEl.textContent = fmtPercent(cumulativeChance(state.count));
 }
 
 function addLog(msg, cls = "") {
@@ -82,8 +93,18 @@ function pickFiller() {
   return FILLERS[Math.floor(Math.random() * FILLERS.length)];
 }
 
-// Does this single box contain the platinum ticket?
-const rollIsWin = () => Math.random() < WIN_PROB;
+// Does this single box contain the platinum ticket? Uses the monthly-pool
+// model: one ticket is pre-placed in a random slot in [1, BOXES_PER_MONTH].
+// After each win the pool resets (a new month, a new randomly placed ticket).
+const rollIsWin = () => {
+  state.poolOpened += 1;
+  const isWin = state.poolOpened === state.poolTarget;
+  if (isWin) {
+    state.poolTarget = newPoolTarget();
+    state.poolOpened = 0;
+  }
+  return isWin;
+};
 
 // Animated single-box open (click the box).
 function openOneAnimated() {
@@ -199,9 +220,8 @@ function showTicket() {
   const n = state.firstTicketAt ?? state.count;
   $("t-count").textContent = n.toLocaleString();
   $("t-cost").textContent = fmtMoney(n * BOX_PRICE);
-  // Probability of getting at least one win in the first `n` tries — i.e.
-  // how "lucky" was this result.
-  $("t-odds").textContent = fmtPercent(cumulativeChance(n, WIN_PROB));
+  // Probability of finding the ticket within the first `n` boxes of a pool.
+  $("t-odds").textContent = fmtPercent(cumulativeChance(n));
   overlay.classList.remove("hidden");
 }
 
@@ -214,6 +234,8 @@ function reset() {
   state.count = 0;
   state.tickets = 0;
   state.firstTicketAt = null;
+  state.poolTarget = newPoolTarget();
+  state.poolOpened = 0;
   log.innerHTML = "";
   clickHint.textContent = "Click the box to open it!";
   updateStats();
